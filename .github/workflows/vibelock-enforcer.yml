@@ -1,0 +1,115 @@
+name: VibeLock Enforcer
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  enforce-vibes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Enforce VibeLock
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          npm install @octokit/rest node-fetch@2
+          node -e "
+            const { Octokit } = require('@octokit/rest');
+            const fetch = require('node-fetch');
+            const fs = require('fs');
+
+            async function run() {
+              const octokit = new Octokit({ auth: process.env.GITHUB_TOKEN });
+              const [owner, repo] = process.env.REPO.split('/');
+              const prNumber = parseInt(process.env.PR_NUMBER);
+              
+              if (!process.env.OPENAI_API_KEY) {
+                console.log('OPENAI_API_KEY not configured. Skipping LLM enforcement.');
+                // Leave a polite guidance comment instead
+                await octokit.rest.issues.createComment({
+                  owner, repo, issue_number: prNumber,
+                  body: '🤖 **VibeLock Enforcer:** LLM Key missing. Please manually ensure your PR aligns with \`VIBE.md\`.'
+                });
+                return;
+              }
+              
+              let vibeText = '';
+              try {
+                vibeText = fs.readFileSync('VIBE.md', 'utf-8');
+              } catch(e) {
+                console.log('No root VIBE.md found. Using template for demo/testing purposes.');
+                try {
+                  vibeText = fs.readFileSync('templates/VIBE.md', 'utf-8');
+                } catch(err) {
+                  return;
+                }
+              }
+              
+              const { data: diff } = await octokit.rest.pulls.get({
+                owner, repo, pull_number: prNumber, mediaType: { format: 'diff' }
+              });
+              
+              console.log('Analyzing PR diff via OpenAI...');
+              
+              const response = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': \`Bearer \${process.env.OPENAI_API_KEY}\`
+                },
+                body: JSON.stringify({
+                  model: 'gpt-4o-mini',
+                  messages: [
+                    {
+                      role: 'system',
+                      content: \`You are VibeLock, an automated architectural enforcer. Evaluate the given git diff against the rules defined in VIBE.md.\n\nVIBE.md Rules:\n\${vibeText}\n\nRespond with a JSON object: { \"violationFound\": boolean, \"comment\": \"If violationFound is true, provide a polite, specific GitHub PR comment explaining the violation and requesting changes. Otherwise, provide an empty string.\" }\`
+                    },
+                    {
+                      role: 'user',
+                      content: \`Git Diff:\n\\\`\\\`\\\`diff\n\${diff}\n\\\`\\\`\\\`\`
+                    }
+                  ],
+                  response_format: { type: 'json_object' }
+                })
+              });
+              
+              const result = await response.json();
+              
+              if(!result.choices || !result.choices[0]) {
+                 console.error('Invalid response from AI API');
+                 return;
+              }
+              
+              const evaluation = JSON.parse(result.choices[0].message.content);
+              
+              if (evaluation.violationFound) {
+                await octokit.rest.issues.createComment({
+                  owner, repo, issue_number: prNumber,
+                  body: \`🚨 **VibeLock Violation Detected:**\n\n\${evaluation.comment}\`
+                });
+                console.error('VibeLock violations found.');
+                process.exit(1);
+              } else {
+                console.log('VibeLock passed successfully! Vibe is intact.');
+              }
+            }
+            run().catch(err => {
+              console.error(err);
+              process.exit(1);
+            });
+          "
