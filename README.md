@@ -12,7 +12,7 @@ VibeLock is a zero-to-one developer tool that uses a standardized `VIBE.md` file
 VibeLock requires zero complex installations. Just drop two files into the root of your project:
 
 1. **Copy `templates/VIBE.md` to your root directory:**
-   Edit this file to define your immutable architecture rules, forbidden libraries, and naming conventions. This becomes the "Soul" of your repository.
+   Edit this file to define your immutable architecture rules, forbidden libraries, and naming conventions. 
 
 2. **Copy `templates/CLAUDE.md` to your root directory:**
    This is a highly optimized system prompt that hooks into Claude Code, Cursor, and Copilot. It ensures they read your `VIBE.md` *before* executing any commands or writing any code.
